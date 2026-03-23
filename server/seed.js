@@ -1,9 +1,7 @@
-import dotenv from 'dotenv';
-dotenv.config();
 import mongoose from 'mongoose';
 import Product from './models/Product.js';
 
-await mongoose.connect(process.env.MONGO_URL, { tls: true, maxPoolSize: 1 });
+await mongoose.connect('mongodb://localhost:27017/ecommerce_3d');
 
 const products = [
   // ── Graduation ────────────────────────────────
@@ -33,11 +31,6 @@ const products = [
   { name: "Luxury Chocolate Assortment",  description: "24 artisan chocolates — dark, milk, and white — in an elegant gift box.",                price: 49.99,  category: "general",    stock: 40, image: "https://images.unsplash.com/photo-1549007994-cb92caebd54b?w=400" },
 ];
 
-// Insert one at a time to avoid bulk TLS errors with Atlas
-let count = 0;
-for (const p of products) {
-  await Product.create(p);
-  count++;
-}
-console.log(`✅ Inserted ${count} products into the database!`);
+const result = await Product.insertMany(products);
+console.log(`✅ Inserted ${result.length} products into the database!`);
 process.exit(0);

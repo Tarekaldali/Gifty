@@ -21,22 +21,8 @@ const giftBoxTypes = [
   { name: "Romantic Box", theme: "romantic",   maxItems: 6,  basePrice: 15, image: "" },
 ];
 
-async function connectWithRetry(uri, opts, retries = 5) {
-  for (let i = 0; i < retries; i++) {
-    try {
-      await mongoose.connect(uri, opts);
-      return;
-    } catch (err) {
-      console.log(`Connection attempt ${i + 1} failed, retrying in 2s...`);
-      await mongoose.disconnect().catch(() => {});
-      await new Promise((r) => setTimeout(r, 2000));
-    }
-  }
-  throw new Error("Failed to connect after " + retries + " attempts");
-}
-
 async function seed() {
-  await connectWithRetry(MONGO, { tls: true, maxPoolSize: 1 });
+  await mongoose.connect(MONGO);
   console.log("Connected to MongoDB");
 
   // Seed gift box types

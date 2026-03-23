@@ -927,6 +927,22 @@ input::placeholder {
   border-color: var(--primary) !important;
 }
 
+.cart-giftbox-row {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.9rem 1.1rem;
+  background: linear-gradient(135deg, #fff8ee, #fff3e0);
+  border: 1.5px solid #f39c12;
+  border-radius: var(--radius-md);
+  margin-bottom: 0.8rem;
+}
+.cgb-icon  { font-size: 1.6rem; flex-shrink: 0; }
+.cgb-info  { display: flex; flex-direction: column; flex: 1; }
+.cgb-name  { font-weight: 700; font-size: 0.95rem; color: var(--text); }
+.cgb-tag   { font-size: 0.72rem; color: #f39c12; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; }
+.cgb-price { font-size: 1rem; font-weight: 800; color: #e67e22; white-space: nowrap; }
+
 .cart-summary {
   margin-top: 2rem;
   padding-top: 1.5rem;
@@ -1053,11 +1069,12 @@ input::placeholder {
 }
 
 .status-badge {
-  color: white;
+  color: rgb(213, 0, 0);
   padding: 0.3rem 0.9rem;
   border-radius: var(--radius-full);
   font-size: 0.72rem;
   font-weight: 700;
+  background-color: #131512;
   text-transform: uppercase;
   letter-spacing: 0.5px;
 }
@@ -2461,6 +2478,64 @@ input::placeholder {
   transition: all var(--transition);
 }
 .checkout-submit:hover { background: #c0392b; transform: translateY(-1px); box-shadow: var(--shadow); }
+
+/* Delivery estimate badge */
+.delivery-estimate {
+  display: block;
+  margin-top: 0.35rem;
+  font-size: 0.78rem;
+  color: var(--primary);
+  font-weight: 600;
+}
+
+/* City select styling */
+.checkout-form-grid select {
+  width: 100%;
+  padding: 0.65rem 0.8rem;
+  border: 2px solid var(--border);
+  border-radius: 10px;
+  font-size: 0.95rem;
+  background: var(--bg);
+  color: var(--text);
+  transition: border-color 0.2s;
+  appearance: none;
+  cursor: pointer;
+}
+.checkout-form-grid select:focus {
+  border-color: var(--primary);
+  outline: none;
+}
+
+/* Payment partner logos */
+.payment-partners {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.8rem 0 0.2rem;
+}
+.pp-label {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  font-weight: 600;
+}
+.pp-logos {
+  display: flex;
+  gap: 0.7rem;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+.pp-logo {
+  opacity: 0.8;
+  transition: opacity 0.2s;
+  border-radius: 3px;
+}
+.pp-logo:hover {
+  opacity: 1;
+}
 
 /* Trust badges */
 .checkout-trust {

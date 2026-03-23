@@ -1,350 +1,750 @@
-/*
- * BoxBuilder – 4-step custom gift box builder
- * Step 1: Choose box size/theme
- * Step 2: Choose a cover design
- * Step 3: Add items
- * Step 4: Preview (3D) & Add to Cart
- */
-
-import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
-import { useAuth } from "../context/AuthContext";
-import { useCart } from "../context/CartContext";
+import React, { useState, useEffect } from "react";
+import { BoxScene } from "../3d/BoxScene";
 import API from "../api/axios";
-import BoxScene from "../3d/BoxScene";
+import ProductViewer3D from "../3d/ProductViewer3D";
+import { useCart } from "../context/CartContext";
+import { useAuth } from "../context/AuthContext";
+import { useNavigate } from "react-router-dom";
 
-/* ── 8 Cover designs (pure CSS patterns) ────────────────────────── */
-const COVERS = [
-  { id: "classic-red",    label: "Classic Red",     bg: "linear-gradient(135deg, #c0392b 0%, #e74c3c 100%)", emoji: "🎀",  ribbonColor: "#c0392b" },
-  { id: "gold-foil",      label: "Gold Foil",       bg: "linear-gradient(135deg, #f7dc6f 0%, #d4ac0d 100%)", emoji: "✨",  ribbonColor: "#d4ac0d" },
-  { id: "midnight-stars",  label: "Midnight Stars", bg: "linear-gradient(135deg, #1a1a2e 0%, #16213e 100%)", emoji: "🌙",  ribbonColor: "#e8d5b7" },
-  { id: "rose-garden",    label: "Rose Garden",     bg: "linear-gradient(135deg, #fdcbf1 0%, #e6dee9 100%)", emoji: "🌹",  ribbonColor: "#e84393" },
-  { id: "ocean-wave",     label: "Ocean Wave",      bg: "linear-gradient(135deg, #667eea 0%, #764ba2 100%)", emoji: "🌊",  ribbonColor: "#0984e3" },
-  { id: "forest-green",   label: "Evergreen",       bg: "linear-gradient(135deg, #134e5e 0%, #71b280 100%)", emoji: "🌿",  ribbonColor: "#00b894" },
-  { id: "confetti",       label: "Confetti Party",  bg: "linear-gradient(135deg, #ffecd2 0%, #fcb69f 100%)", emoji: "🎉",  ribbonColor: "#e17055" },
-  { id: "royal-purple",   label: "Royal Purple",    bg: "linear-gradient(135deg, #6c5ce7 0%, #a29bfe 100%)", emoji: "👑",  ribbonColor: "#6c5ce7" },
+/* ─── injected animation + pill CSS ─── */
+const BB_STYLE = `
+@keyframes bb-fadeIn { from{opacity:0;transform:translateY(8px)} to{opacity:1;transform:translateY(0)} }
+@keyframes bb-pulse  { 0%,100%{box-shadow:0 0 0 0 rgba(231,76,60,0.4)} 50%{box-shadow:0 0 0 8px rgba(231,76,60,0)} }
+.bb-card:hover  { border-color:#e74c3c !important; transform:translateY(-2px); box-shadow:0 6px 24px rgba(231,76,60,0.18) !important; }
+.bb-item:hover  { border-color:#e74c3c !important; transform:translateY(-2px); box-shadow:0 4px 16px rgba(231,76,60,0.14) !important; }
+.bb-chip-del:hover { background:#e74c3c !important; color:#fff !important; }
+.bb-tab-btn:hover  { opacity:0.85; }
+.bb-pill { cursor:pointer; border:none; border-radius:99px; padding:4px 11px; font-size:0.69rem; font-weight:700; transition:all 0.18s; white-space:nowrap; }
+.bb-pill:hover { filter:brightness(1.15); }
+.bb-rot-btn:hover { filter:brightness(1.3); transform:scale(1.08); }
+.bb-ctrl-btn { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:4px; border:none; border-radius:12px; cursor:pointer; transition:all 0.18s; font-family:inherit; }
+.bb-ctrl-btn:hover { transform:translateY(-2px); filter:brightness(1.2); box-shadow:0 4px 16px rgba(0,0,0,0.3); }
+.bb-ctrl-btn:active { transform:scale(0.95); }
+`;
+
+const CATALOG_BOXES = [
+  { id: "b1", name: "Gift Box Large", color: "#d4a574", size: [4, 2, 4] },
 ];
 
-/* Map box themes to visual characteristics passed to 3D */
-const BOX_THEME_MAP = {
-  minimal:  { color: "#e8d5b7", ribbon: "#999",    accent: "#bbb" },
-  classic:  { color: "#d4a574", ribbon: "#e74c3c", accent: "#c0392b" },
-  luxury:   { color: "#2c3e50", ribbon: "#f1c40f", accent: "#d4ac0d" },
-  premium:  { color: "#1a1a2e", ribbon: "#e74c3c", accent: "#c0392b" },
-  fun:      { color: "#ff9ff3", ribbon: "#54a0ff", accent: "#48dbfb" },
-  romantic: { color: "#fdcbf1", ribbon: "#e74c3c", accent: "#c0392b" },
-};
-
 export default function BoxBuilder() {
+  const { addToCart, setGiftBox } = useCart();
   const { user } = useAuth();
-  const { addToCart, clearCart, setGiftBox } = useCart();
   const navigate = useNavigate();
 
-  const [giftBoxes, setGiftBoxes] = useState([]);
-  const [products, setProducts] = useState([]);
-  const [selectedBox, setSelectedBox] = useState(null);
-  const [selectedCover, setSelectedCover] = useState(null);
-  const [selectedItems, setSelectedItems] = useState([]);
-  const [step, setStep] = useState(1);
-  const [saving, setSaving] = useState(false);
-  const [success, setSuccess] = useState(false);
+  const [itemsInScene, setItemsInScene] = useState([]);
+  const [activeBox,    setActiveBox]    = useState(null);
+  const [draggedItem,  setDraggedItem]  = useState(null);
+  const [products,     setProducts]     = useState([]);
+  const [giftboxes,    setGiftboxes]    = useState([]);
+  const [loading,      setLoading]      = useState(true);
+  const [adding,       setAdding]       = useState(false);
+  const [addMsg,       setAddMsg]       = useState("");
+  const [tab,          setTab]          = useState("boxes");
+  const [boxFilter,    setBoxFilter]    = useState("all");
+  const [itemFilter,   setItemFilter]   = useState("all");
+  const [selectedItemId, setSelectedItemId] = useState(null);
 
+  const handleTabSwitch = (t) => { setTab(t); setBoxFilter("all"); setItemFilter("all"); };
+
+  /* keyboard shortcuts for rotation */
   useEffect(() => {
-    API.get("/giftboxes").then((r) => setGiftBoxes(r.data)).catch(() => {});
-    API.get("/products").then((r) => setProducts(r.data)).catch(() => {});
+    const handleKey = (e) => {
+      if (!selectedItemId) return;
+      if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") return;
+      switch (e.key) {
+        case "q": case "Q": handleRotateItem(selectedItemId, "y", 1); break;
+        case "e": case "E": handleRotateItem(selectedItemId, "y", -1); break;
+        case "w": case "W": handleRotateItem(selectedItemId, "x", 1); break;
+        case "s": case "S": handleRotateItem(selectedItemId, "x", -1); break;
+        case "Escape": setSelectedItemId(null); break;
+        case "Delete": case "Backspace":
+          if (activeBox && (activeBox.instanceId === selectedItemId || activeBox._id === selectedItemId)) {
+            removeBox();
+          } else {
+            removeItem(selectedItemId);
+          }
+          break;
+      }
+    };
+    window.addEventListener("keydown", handleKey);
+    return () => window.removeEventListener("keydown", handleKey);
+  }, [selectedItemId]);
+
+  /* inject styles once */
+  useEffect(() => {
+    if (!document.getElementById("bb-injected-style")) {
+      const s = document.createElement("style");
+      s.id = "bb-injected-style";
+      s.textContent = BB_STYLE;
+      document.head.appendChild(s);
+    }
   }, []);
 
-  const totalItems = selectedItems.reduce((s, i) => s + i.quantity, 0);
-  const maxItems = selectedBox?.maxItems || 10;
-  const itemsPrice = selectedItems.reduce((s, i) => s + i.product.price * i.quantity, 0);
-  const boxPrice = selectedBox?.basePrice || 0;
-  const totalPrice = boxPrice + itemsPrice;
+  useEffect(() => {
+    API.get("/products")
+      .then((res) => setProducts(res.data.map((p) => ({ ...p, modelPath: p.modelPath || "", scale: p.scale || 0.05 }))))
+      .catch(() => setProducts([]))
+      .finally(() => setLoading(false));
 
-  /* ── Item helpers ─────────────────────────────── */
-  const addItemToBox = (product) => {
-    if (totalItems >= maxItems) return;
-    const existing = selectedItems.find((i) => i.product._id === product._id);
-    if (existing) {
-      setSelectedItems(selectedItems.map((i) =>
-        i.product._id === product._id ? { ...i, quantity: i.quantity + 1 } : i
-      ));
-    } else {
-      setSelectedItems([...selectedItems, { product, quantity: 1 }]);
+    API.get("/giftboxes")
+      .then((res) => setGiftboxes(res.data.map((b) => ({
+        ...b, modelPath: b.modelPath || "", scale: b.scale || 0.05,
+        size: b.size || [4, 2, 4], color: b.color || "#d4a574",
+      }))))
+      .catch(() => setGiftboxes([]));
+  }, []);
+
+  const startDragging = (item, isBox = false, e) => {
+    setDraggedItem({ ...item, instanceId: Date.now(), isBox, _startX: e?.clientX, _startY: e?.clientY });
+  };
+
+  const grabExisting = (item) => {
+    if (item.isBox) setActiveBox(null);
+    else setItemsInScene((p) => p.filter((it) => it.instanceId !== item.instanceId));
+    setDraggedItem(item);
+  };
+
+  const removeBox  = () => { setActiveBox(null); setSelectedItemId(null); };
+  const removeItem = (instanceId) => { setItemsInScene((p) => p.filter((it) => it.instanceId !== instanceId)); if (selectedItemId === instanceId) setSelectedItemId(null); };
+
+  const handleRotateItem = (itemId, axis, dir) => {
+    const step = (Math.PI / 8) * dir; // 22.5 degrees per click
+    // Check if it's the active box
+    if (activeBox && (activeBox.instanceId === itemId || activeBox._id === itemId)) {
+      const rot = [...(activeBox.rotation || [0, 0, 0])];
+      if (axis === "y") rot[1] += step;
+      else if (axis === "x") rot[0] += step;
+      else rot[2] += step;
+      setActiveBox({ ...activeBox, rotation: rot });
+      return;
     }
+    // Otherwise it's a scene item
+    setItemsInScene(prev => prev.map(it => {
+      if (it.instanceId !== itemId) return it;
+      const rot = [...(it.rotation || [0, 0, 0])];
+      if (axis === "y") rot[1] += step;
+      else if (axis === "x") rot[0] += step;
+      else rot[2] += step;
+      return { ...it, rotation: rot };
+    }));
   };
 
-  const removeItem = (id) => setSelectedItems(selectedItems.filter((i) => i.product._id !== id));
+  const selectedItem = selectedItemId
+    ? itemsInScene.find(it => it.instanceId === selectedItemId)
+      || (activeBox && (activeBox.instanceId === selectedItemId || activeBox._id === selectedItemId) ? activeBox : null)
+    : null;
 
-  const updateQty = (id, delta) => {
-    setSelectedItems(selectedItems.map((i) => {
-      if (i.product._id !== id) return i;
-      const nq = i.quantity + delta;
-      if (nq <= 0) return null;
-      if (totalItems + delta > maxItems && delta > 0) return i;
-      return { ...i, quantity: nq };
-    }).filter(Boolean));
-  };
+  const boxPrice   = activeBox?.basePrice || 0;
+  const itemsTotal = itemsInScene.reduce((s, it) => s + (it.price || 0), 0);
+  const grandTotal = boxPrice + itemsTotal;
+  const canAdd     = activeBox || itemsInScene.length > 0;
 
-  /* ── Save to cart using CartContext ────────────── */
-  const saveToCart = async () => {
-    if (!user) { navigate("/login"); return; }
-    setSaving(true);
+  const handleAddToCart = async () => {
+    if (!user) return navigate("/login");
+    if (!canAdd) return;
+    setAdding(true); setAddMsg("");
     try {
-      await clearCart();
-      for (const item of selectedItems) {
-        await addToCart(item.product._id, item.quantity);
-      }
-      if (selectedBox) {
-        await setGiftBox(selectedBox._id);
-      }
-      setSuccess(true);
-    } catch (err) {
-      console.error("Failed to save box to cart:", err);
-    }
-    setSaving(false);
+      if (activeBox?._id) await setGiftBox(activeBox._id);
+      const qtyMap = {};
+      for (const it of itemsInScene) qtyMap[it._id] = (qtyMap[it._id] || 0) + 1;
+      for (const [id, qty] of Object.entries(qtyMap)) await addToCart(id, qty);
+      localStorage.setItem("gifty_scene_snapshot", JSON.stringify({ activeBox, itemsInScene }));
+      setAddMsg("✅ Added to cart!");
+      setTimeout(() => navigate("/cart"), 900);
+    } catch { setAddMsg("❌ Something went wrong."); }
+    finally  { setAdding(false); }
   };
 
-  /* ── Resolve box theme visuals ────────────────── */
-  const themeVisuals = BOX_THEME_MAP[selectedBox?.theme] || BOX_THEME_MAP.classic;
-
-  /* ── Success screen ───────────────────────────── */
-  if (success) {
-    return (
-      <div className="page confirmation">
-        <div className="confirm-icon">🎁</div>
-        <h2>Box Added to Cart!</h2>
-        <p>Your custom gift box has been saved.</p>
-        <div className="confirm-actions">
-          <button className="btn btn-primary" onClick={() => navigate("/cart")}>View Cart</button>
-          <button className="btn btn-secondary" onClick={() => { setSuccess(false); setStep(1); setSelectedBox(null); setSelectedCover(null); setSelectedItems([]); }}>Build Another</button>
-        </div>
-      </div>
-    );
-  }
-
-  /* helper: icon per box theme */
-  const boxIcon = (theme) => {
-    const icons = { minimal: "📦", classic: "🎁", luxury: "💎", premium: "👑", fun: "🎈", romantic: "💝" };
-    return icons[theme] || "📦";
+  /* ── design tokens ── */
+  const C = {
+    bg:      "#0d0d14",
+    sidebar: "rgba(15,15,26,0.98)",
+    card:    "rgba(255,255,255,0.04)",
+    border:  "rgba(255,255,255,0.08)",
+    red:     "#e74c3c",
+    gold:    "#f39c12",
+    green:   "#27ae60",
+    text:    "#f0f0f5",
+    muted:   "#6b6b88",
   };
 
-  const STEPS = [
-    { n: 1, label: "Choose Box" },
-    { n: 2, label: "Choose Cover" },
-    { n: 3, label: "Add Items" },
-    { n: 4, label: "Preview" },
-  ];
+  const CATEGORY_ICONS = { graduation:"🎓", wedding:"💍", birthday:"🎂", general:"🛍️" };
+  const THEME_ICONS    = { graduation:"🎓", wedding:"💍", birthday:"🎂", general:"📦", luxury:"✨", kids:"🧸" };
+
+  const allBoxes       = giftboxes.length > 0 ? giftboxes : CATALOG_BOXES;
+  const boxThemes      = ["all", ...new Set(allBoxes.map((b) => b.theme || "general"))];
+  const itemCategories = ["all", ...new Set(products.map((p) => p.category || "general"))];
+  const visibleBoxes   = boxFilter  === "all" ? allBoxes : allBoxes.filter((b) => (b.theme    || "general") === boxFilter);
+  const visibleItems   = itemFilter === "all" ? products : products.filter((p) => (p.category || "general") === itemFilter);
 
   return (
-    <div className="page box-builder-page">
-      <div className="page-header">
-        <h2>🎁 Custom Gift Box Builder</h2>
-        <p className="page-subtitle">Design your perfect gift box in 4 easy steps</p>
-      </div>
+    <div style={{ display:"flex", height:"100vh", width:"100vw", background:C.bg, color:C.text, overflow:"hidden", fontFamily:"inherit" }}>
 
-      {/* ── Steps indicator ─────────────────────── */}
-      <div className="steps-indicator">
-        {STEPS.map((s, idx) => (
-          <div key={s.n} className="step-wrapper">
-            {idx > 0 && <div className="step-line" />}
-            <div
-              className={`step-dot ${step >= s.n ? "active" : ""}`}
-              onClick={() => {
-                if (s.n === 1) setStep(1);
-                else if (s.n === 2 && selectedBox) setStep(2);
-                else if (s.n === 3 && selectedCover) setStep(3);
-                else if (s.n === 4 && selectedItems.length > 0) setStep(4);
-              }}
-            >
-              <span className="step-num">{s.n}</span>
-              <span className="step-label">{s.label}</span>
+      {/* ════════════════════════ SIDEBAR ════════════════════════ */}
+      <div style={{
+        width:"300px", background:C.sidebar,
+        borderRight:`1px solid ${C.border}`,
+        display:"flex", flexDirection:"column",
+        zIndex:10, overflow:"hidden",
+      }}>
+
+        {/* ── Header ── */}
+        <div style={{
+          padding:"20px 20px 14px",
+          background:"linear-gradient(135deg,rgba(231,76,60,0.12),rgba(255,112,67,0.06))",
+          borderBottom:`1px solid ${C.border}`,
+          flexShrink:0,
+        }}>
+          <div style={{ display:"flex", alignItems:"center", gap:"10px", marginBottom:"14px" }}>
+            <div style={{
+              width:38, height:38, borderRadius:10, flexShrink:0,
+              background:"linear-gradient(135deg,#e74c3c,#ff7043)",
+              display:"flex", alignItems:"center", justifyContent:"center",
+              fontSize:"1.15rem",
+            }}>🎁</div>
+            <div>
+              <div style={{ fontWeight:800, fontSize:"1.05rem", letterSpacing:"-0.3px" }}>Gift Studio</div>
+              <div style={{ fontSize:"0.7rem", color:C.muted }}>Craft the perfect gift</div>
             </div>
           </div>
-        ))}
-      </div>
 
-      {/* ── Step 1: Choose Box ──────────────────── */}
-      {step === 1 && (
-        <div className="builder-section">
-          <h3>Select a Box Size &amp; Theme</h3>
-          {giftBoxes.length === 0 && <p className="muted">No box types available yet.</p>}
-          <div className="box-type-grid">
-            {giftBoxes.map((box) => {
-              const tv = BOX_THEME_MAP[box.theme] || BOX_THEME_MAP.classic;
-              return (
-                <div
-                  key={box._id}
-                  className={`box-type-card ${selectedBox?._id === box._id ? "selected" : ""}`}
-                  onClick={() => setSelectedBox(box)}
-                >
-                  <div className="box-type-swatch" style={{ background: tv.color, borderColor: tv.ribbon }}>
-                    <span className="box-type-icon">{boxIcon(box.theme)}</span>
-                  </div>
-                  <h4>{box.name}</h4>
-                  <p className="box-theme">Theme: {box.theme}</p>
-                  <p className="box-info">Max {box.maxItems} items</p>
-                  <p className="box-price">Base: ${box.basePrice.toFixed(2)}</p>
+          {/* progress steps */}
+          <div style={{ display:"flex", gap:"8px" }}>
+            {[
+              { n:"1", label:"Pick Box",  done:!!activeBox },
+              { n:"2", label:"Add Items", done:itemsInScene.length > 0 },
+              { n:"3", label:"Checkout",  done:addMsg.startsWith("✅") },
+            ].map(({ n, label, done }) => (
+              <div key={n} style={{ flex:1 }}>
+                <div style={{
+                  height:3, borderRadius:99, marginBottom:5,
+                  background: done ? C.green : n==="1" && !activeBox ? "rgba(231,76,60,0.4)" : "rgba(255,255,255,0.08)",
+                  transition:"background 0.4s",
+                }} />
+                <div style={{ display:"flex", alignItems:"center", gap:"4px" }}>
+                  <div style={{
+                    width:16, height:16, borderRadius:"50%", flexShrink:0,
+                    background: done ? C.green : "rgba(255,255,255,0.1)",
+                    display:"flex", alignItems:"center", justifyContent:"center",
+                    fontSize:"0.58rem", fontWeight:800, color: done ? "#fff" : C.muted,
+                    transition:"background 0.3s",
+                  }}>{done ? "✓" : n}</div>
+                  <span style={{ fontSize:"0.62rem", color: done ? C.green : C.muted, fontWeight:600 }}>{label}</span>
                 </div>
-              );
-            })}
-          </div>
-          {selectedBox && (
-            <button className="btn btn-primary btn-lg" onClick={() => setStep(2)}>
-              Continue with {selectedBox.name} →
-            </button>
-          )}
-        </div>
-      )}
-
-      {/* ── Step 2: Choose Cover ────────────────── */}
-      {step === 2 && (
-        <div className="builder-section">
-          <h3>Choose a Gift Box Cover</h3>
-          <p className="muted">Pick a wrapping style for your {selectedBox?.name}</p>
-          <div className="cover-grid">
-            {COVERS.map((cover) => (
-              <div
-                key={cover.id}
-                className={`cover-card ${selectedCover?.id === cover.id ? "selected" : ""}`}
-                onClick={() => setSelectedCover(cover)}
-              >
-                <div className="cover-preview" style={{ background: cover.bg }}>
-                  <span className="cover-emoji">{cover.emoji}</span>
-                </div>
-                <span className="cover-label">{cover.label}</span>
               </div>
             ))}
           </div>
-          <div className="builder-nav-btns" style={{ marginTop: "1.5rem" }}>
-            <button className="btn btn-secondary" onClick={() => setStep(1)}>← Back</button>
-            {selectedCover && (
-              <button className="btn btn-primary" onClick={() => setStep(3)}>
-                Continue with {selectedCover.label} →
+        </div>
+
+        {/* ── Tab switcher ── */}
+        <div style={{ display:"flex", padding:"12px 14px 0", gap:"8px", flexShrink:0 }}>
+          {[
+            { key:"boxes", icon:"📦", label:"Boxes" },
+            { key:"items", icon:"🎀", label:"Items" },
+          ].map(({ key, icon, label }) => (
+            <button key={key} className="bb-tab-btn" onClick={() => handleTabSwitch(key)} style={{
+              flex:1, padding:"8px 0", borderRadius:10, border:"none", cursor:"pointer",
+              fontWeight:700, fontSize:"0.8rem",
+              background: tab===key ? "linear-gradient(135deg,#e74c3c,#ff7043)" : "rgba(255,255,255,0.05)",
+              color: tab===key ? "#fff" : C.muted,
+              transition:"all 0.2s",
+            }}>
+              {icon} {label}
+            </button>
+          ))}
+        </div>
+
+        {/* ── Scrollable catalog ── */}
+        <div style={{ flex:1, overflowY:"auto", padding:"14px", display:"flex", flexDirection:"column", gap:"10px" }}>
+
+          {/* ══ BOXES TAB ══ */}
+          {tab === "boxes" && (
+            <>
+              <div style={{ fontSize:"0.68rem", color:C.muted, fontWeight:700, textTransform:"uppercase", letterSpacing:"0.8px", marginBottom:"2px" }}>
+                Drag to place
+              </div>
+
+              {boxThemes.length > 1 && (
+                <div style={{ display:"flex", flexWrap:"wrap", gap:"5px", marginBottom:"2px" }}>
+                  {boxThemes.map((t) => (
+                    <button key={t} className="bb-pill" onClick={() => setBoxFilter(t)} style={{
+                      background: boxFilter===t ? "linear-gradient(135deg,#e74c3c,#ff7043)" : "rgba(255,255,255,0.06)",
+                      color: boxFilter===t ? "#fff" : C.muted,
+                      border: boxFilter===t ? "none" : `1px solid ${C.border}`,
+                    }}>
+                      {THEME_ICONS[t]||"📦"} {t.charAt(0).toUpperCase()+t.slice(1)}
+                      <span style={{ marginLeft:"4px", opacity:0.65, fontSize:"0.62rem" }}>
+                        {t==="all" ? allBoxes.length : allBoxes.filter((b)=>(b.theme||"general")===t).length}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {visibleBoxes.length === 0 && (
+                <div style={{ textAlign:"center", padding:"20px 0", color:C.muted, fontSize:"0.8rem" }}>No boxes in this theme</div>
+              )}
+              {visibleBoxes.map((b) => (
+                <div
+                  key={b._id || b.id}
+                  className="bb-card"
+                  onMouseDown={(e) => startDragging(b, true, e)}
+                  style={{
+                    background: C.card, borderRadius:14,
+                    border:`1.5px solid ${activeBox?._id===b._id||activeBox?.id===b.id ? C.green : C.border}`,
+                    overflow:"hidden", cursor:"grab",
+                    transition:"all 0.2s", animation:"bb-fadeIn 0.3s both",
+                    boxShadow:"0 2px 12px rgba(0,0,0,0.4)",
+                  }}
+                >
+                  <div style={{ height:118, pointerEvents:"none" }}>
+                    <ProductViewer3D modelPath={b.modelPath||""} scale={b.scale||1} color={b.color||"#d4a574"} />
+                  </div>
+                  <div style={{ padding:"8px 12px 10px", display:"flex", justifyContent:"space-between", alignItems:"center" }}>
+                    <div>
+                      <div style={{ fontWeight:700, fontSize:"0.82rem" }}>📦 {b.name}</div>
+                      {b.basePrice > 0 && <div style={{ color:C.gold, fontSize:"0.74rem", fontWeight:700 }}>${b.basePrice.toFixed(2)}</div>}
+                    </div>
+                    <div style={{ display:"flex", flexDirection:"column", alignItems:"flex-end", gap:"3px" }}>
+                      <div style={{ fontSize:"0.64rem", color:C.muted, background:"rgba(255,255,255,0.05)", padding:"3px 7px", borderRadius:99 }}>drag</div>
+                      {b.theme && (
+                        <div style={{ fontSize:"0.6rem", color:"rgba(231,76,60,0.75)", background:"rgba(231,76,60,0.08)", padding:"2px 6px", borderRadius:99, border:"1px solid rgba(231,76,60,0.2)" }}>
+                          {THEME_ICONS[b.theme]||"📦"} {b.theme}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </>
+          )}
+
+          {/* ══ ITEMS TAB ══ */}
+          {tab === "items" && (
+            <>
+              <div style={{ fontSize:"0.68rem", color:C.muted, fontWeight:700, textTransform:"uppercase", letterSpacing:"0.8px", marginBottom:"2px" }}>
+                Drag into your box
+              </div>
+
+              {!loading && itemCategories.length > 1 && (
+                <div style={{ display:"flex", flexWrap:"wrap", gap:"5px", marginBottom:"2px" }}>
+                  {itemCategories.map((cat) => (
+                    <button key={cat} className="bb-pill" onClick={() => setItemFilter(cat)} style={{
+                      background: itemFilter===cat ? "linear-gradient(135deg,#e74c3c,#ff7043)" : "rgba(255,255,255,0.06)",
+                      color: itemFilter===cat ? "#fff" : C.muted,
+                      border: itemFilter===cat ? "none" : `1px solid ${C.border}`,
+                    }}>
+                      {CATEGORY_ICONS[cat]||"🛍️"} {cat.charAt(0).toUpperCase()+cat.slice(1)}
+                      <span style={{ marginLeft:"4px", opacity:0.65, fontSize:"0.62rem" }}>
+                        {cat==="all" ? products.length : products.filter((p)=>(p.category||"general")===cat).length}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {loading ? (
+                <div style={{ textAlign:"center", padding:"32px 0", color:C.muted }}>
+                  <div style={{ fontSize:"1.4rem", marginBottom:"8px" }}>⏳</div>
+                  <div style={{ fontSize:"0.82rem" }}>Loading products…</div>
+                </div>
+              ) : products.length === 0 ? (
+                <div style={{ textAlign:"center", padding:"32px 0", color:C.muted, fontSize:"0.82rem" }}>No products found</div>
+              ) : visibleItems.length === 0 ? (
+                <div style={{ textAlign:"center", padding:"24px 0", color:C.muted, fontSize:"0.8rem" }}>No items in this category</div>
+              ) : (
+                <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:"9px" }}>
+                  {visibleItems.map((p) => (
+                    <div
+                      key={p._id}
+                      className="bb-item"
+                      onMouseDown={(e) => startDragging(p, false, e)}
+                      style={{
+                        background:C.card, borderRadius:12,
+                        border:`1px solid ${C.border}`,
+                        overflow:"hidden", cursor:"grab",
+                        transition:"all 0.2s",
+                        boxShadow:"0 2px 8px rgba(0,0,0,0.3)",
+                      }}
+                    >
+                      <div style={{ height:86, pointerEvents:"none" }}>
+                        <ProductViewer3D modelPath={p.modelPath||""} scale={p.scale||1} color="#e74c3c" />
+                      </div>
+                      <div style={{ padding:"4px 8px 8px", textAlign:"center" }}>
+                        <div style={{ fontSize:"0.67rem", color:"#ccc", whiteSpace:"nowrap", overflow:"hidden", textOverflow:"ellipsis" }}>{p.name}</div>
+                        <div style={{ color:C.gold, fontSize:"0.69rem", fontWeight:700 }}>${(p.price||0).toFixed(2)}</div>
+                        {p.category && (
+                          <div style={{ fontSize:"0.58rem", color:"rgba(231,76,60,0.65)", marginTop:"2px" }}>
+                            {CATEGORY_ICONS[p.category]||"🛍️"} {p.category}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+
+        {/* ── Sidebar Item Controls ── */}
+        {selectedItem ? (
+          <div style={{
+            margin:"0 14px 14px",
+            padding:"14px",
+            background:"linear-gradient(135deg,rgba(72,219,251,0.1),rgba(72,219,251,0.04))",
+            borderRadius:14,
+            border:"1.5px solid rgba(72,219,251,0.3)",
+            flexShrink:0,
+          }}>
+            <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", marginBottom:10 }}>
+              <div style={{ fontSize:"0.78rem", color:"#48dbfb", fontWeight:800 }}>
+                🎯 {selectedItem.name || "Box"}
+              </div>
+              <button onClick={() => setSelectedItemId(null)} style={{
+                width:22, height:22, borderRadius:6, border:"1px solid rgba(231,76,60,0.3)",
+                background:"rgba(231,76,60,0.1)", color:"#e74c3c", cursor:"pointer",
+                fontSize:"0.65rem", fontWeight:800, display:"flex", alignItems:"center", justifyContent:"center",
+                transition:"all 0.15s",
+              }}>✕</button>
+            </div>
+
+            {/* Rotate row */}
+            <div style={{ fontSize:"0.6rem", color:C.muted, fontWeight:700, textTransform:"uppercase", letterSpacing:"0.5px", marginBottom:5 }}>Rotate</div>
+            <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:6, marginBottom:10 }}>
+              <button onClick={() => handleRotateItem(selectedItemId, "y", 1)} className="bb-ctrl-btn" style={{
+                padding:"8px", background:"rgba(72,219,251,0.12)", color:"#48dbfb",
+                border:"1px solid rgba(72,219,251,0.3)", borderRadius:10,
+              }}>
+                <span style={{ fontSize:"1.1rem" }}>↺</span>
+                <span style={{ fontSize:"0.65rem", fontWeight:700 }}>Left (Q)</span>
               </button>
+              <button onClick={() => handleRotateItem(selectedItemId, "y", -1)} className="bb-ctrl-btn" style={{
+                padding:"8px", background:"rgba(72,219,251,0.12)", color:"#48dbfb",
+                border:"1px solid rgba(72,219,251,0.3)", borderRadius:10,
+              }}>
+                <span style={{ fontSize:"1.1rem" }}>↻</span>
+                <span style={{ fontSize:"0.65rem", fontWeight:700 }}>Right (E)</span>
+              </button>
+            </div>
+
+            {/* Tilt row */}
+            <div style={{ fontSize:"0.6rem", color:C.muted, fontWeight:700, textTransform:"uppercase", letterSpacing:"0.5px", marginBottom:5 }}>Tilt</div>
+            <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:6, marginBottom:10 }}>
+              <button onClick={() => handleRotateItem(selectedItemId, "x", 1)} className="bb-ctrl-btn" style={{
+                padding:"8px", background:"rgba(255,255,255,0.04)", color:"#aaa",
+                border:"1px solid rgba(255,255,255,0.1)", borderRadius:10,
+              }}>
+                <span style={{ fontSize:"1.1rem" }}>⤴</span>
+                <span style={{ fontSize:"0.65rem", fontWeight:700 }}>Forward (W)</span>
+              </button>
+              <button onClick={() => handleRotateItem(selectedItemId, "x", -1)} className="bb-ctrl-btn" style={{
+                padding:"8px", background:"rgba(255,255,255,0.04)", color:"#aaa",
+                border:"1px solid rgba(255,255,255,0.1)", borderRadius:10,
+              }}>
+                <span style={{ fontSize:"1.1rem" }}>⤵</span>
+                <span style={{ fontSize:"0.65rem", fontWeight:700 }}>Back (S)</span>
+              </button>
+            </div>
+
+            {/* Delete */}
+            <button onClick={() => {
+              if (activeBox && (activeBox.instanceId === selectedItemId || activeBox._id === selectedItemId)) removeBox();
+              else removeItem(selectedItemId);
+            }} className="bb-ctrl-btn" style={{
+              width:"100%", padding:"8px", background:"rgba(231,76,60,0.08)", color:"#e74c3c",
+              border:"1px solid rgba(231,76,60,0.2)", borderRadius:10, flexDirection:"row", gap:6,
+            }}>
+              <span style={{ fontSize:"0.9rem" }}>🗑</span>
+              <span style={{ fontSize:"0.72rem", fontWeight:700 }}>Remove Item (Del)</span>
+            </button>
+          </div>
+        ) : (
+          <div style={{
+            margin:"0 14px 14px",
+            padding:"12px",
+            background:"rgba(231,76,60,0.06)",
+            borderRadius:12,
+            border:"1px solid rgba(231,76,60,0.15)",
+            flexShrink:0,
+          }}>
+            <div style={{ fontSize:"0.68rem", fontWeight:700, color:"rgba(231,76,60,0.9)", marginBottom:6 }}>💡 How to use</div>
+            <div style={{ display:"flex", flexDirection:"column", gap:4 }}>
+              <div style={{ fontSize:"0.68rem", color:"rgba(255,255,255,0.5)", display:"flex", alignItems:"center", gap:6 }}>
+                <span style={{ width:20, textAlign:"center" }}>👆</span> Click an item to select & rotate
+              </div>
+              <div style={{ fontSize:"0.68rem", color:"rgba(255,255,255,0.5)", display:"flex", alignItems:"center", gap:6 }}>
+                <span style={{ width:20, textAlign:"center" }}>✊</span> Drag to move items around
+              </div>
+              <div style={{ fontSize:"0.68rem", color:"rgba(255,255,255,0.5)", display:"flex", alignItems:"center", gap:6 }}>
+                <span style={{ width:20, textAlign:"center" }}>🔍</span> Scroll to zoom in/out
+              </div>
+              <div style={{ fontSize:"0.68rem", color:"rgba(255,255,255,0.5)", display:"flex", alignItems:"center", gap:6 }}>
+                <span style={{ width:20, textAlign:"center" }}>🖱</span> Right-click drag to orbit
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* ════════════════════════ MAIN AREA ════════════════════════ */}
+      <div style={{ flex:1, display:"flex", flexDirection:"column", overflow:"hidden", position:"relative" }}>
+
+        {/* Empty state overlay */}
+        {!activeBox && itemsInScene.length === 0 && !draggedItem && (
+          <div style={{
+            position:"absolute", top:"50%", left:"50%", transform:"translate(-50%,-60%)",
+            textAlign:"center", pointerEvents:"none", zIndex:5, animation:"bb-fadeIn 0.6s both",
+          }}>
+            <div style={{ fontSize:"5rem", opacity:0.12, marginBottom:"12px" }}>🎁</div>
+            <div style={{ fontSize:"1.05rem", fontWeight:700, color:"rgba(255,255,255,0.13)" }}>Your stage is empty</div>
+            <div style={{ fontSize:"0.82rem", color:"rgba(255,255,255,0.07)", marginTop:"6px" }}>Drag a box from the sidebar to begin</div>
+          </div>
+        )}
+
+        {/* top accent line */}
+        <div style={{
+          position:"absolute", top:0, left:0, right:0, height:"3px",
+          background:"linear-gradient(90deg,transparent,#e74c3c,#ff7043,transparent)",
+          zIndex:6, pointerEvents:"none",
+        }} />
+
+        {/* ─── FLOATING ITEM CONTROL PANEL ─── */}
+        {selectedItem && (
+          <div style={{
+            position:"absolute", bottom:90, left:"50%", transform:"translateX(-50%)",
+            zIndex:10,
+            background:"rgba(10,10,18,0.95)", backdropFilter:"blur(20px)",
+            borderRadius:18, padding:"16px 24px 14px",
+            border:"1px solid rgba(72,219,251,0.25)",
+            boxShadow:"0 8px 40px rgba(0,0,0,0.6)",
+            animation:"bb-fadeIn 0.25s both",
+            minWidth:360,
+          }}>
+            {/* Header */}
+            <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", marginBottom:12 }}>
+              <div style={{ display:"flex", alignItems:"center", gap:8 }}>
+                <div style={{ width:28, height:28, borderRadius:8, background:"linear-gradient(135deg,#48dbfb,#0abde3)", display:"flex", alignItems:"center", justifyContent:"center", fontSize:"0.85rem" }}>🎯</div>
+                <div>
+                  <div style={{ fontSize:"0.82rem", fontWeight:800, color:"#fff" }}>{selectedItem.name || "Gift Box"}</div>
+                  <div style={{ fontSize:"0.62rem", color:"rgba(255,255,255,0.4)" }}>Click buttons to transform</div>
+                </div>
+              </div>
+              <button onClick={() => setSelectedItemId(null)} className="bb-ctrl-btn" style={{
+                width:30, height:30, borderRadius:8, background:"rgba(231,76,60,0.15)",
+                color:"#e74c3c", fontSize:"0.9rem", fontWeight:800,
+                border:"1px solid rgba(231,76,60,0.3)",
+              }}>✕</button>
+            </div>
+
+            {/* Control buttons row */}
+            <div style={{ display:"flex", gap:8, justifyContent:"center" }}>
+              <button onClick={() => handleRotateItem(selectedItemId, "y", 1)} className="bb-ctrl-btn" style={{
+                flex:1, padding:"10px 6px", background:"rgba(72,219,251,0.12)",
+                border:"1px solid rgba(72,219,251,0.3)", color:"#48dbfb",
+              }}>
+                <span style={{ fontSize:"1.3rem" }}>↺</span>
+                <span style={{ fontSize:"0.65rem", fontWeight:700 }}>Left</span>
+                <span style={{ fontSize:"0.55rem", opacity:0.5 }}>Q</span>
+              </button>
+              <button onClick={() => handleRotateItem(selectedItemId, "y", -1)} className="bb-ctrl-btn" style={{
+                flex:1, padding:"10px 6px", background:"rgba(72,219,251,0.12)",
+                border:"1px solid rgba(72,219,251,0.3)", color:"#48dbfb",
+              }}>
+                <span style={{ fontSize:"1.3rem" }}>↻</span>
+                <span style={{ fontSize:"0.65rem", fontWeight:700 }}>Right</span>
+                <span style={{ fontSize:"0.55rem", opacity:0.5 }}>E</span>
+              </button>
+
+              <div style={{ width:1, background:"rgba(255,255,255,0.08)", margin:"4px 0" }} />
+
+              <button onClick={() => handleRotateItem(selectedItemId, "x", 1)} className="bb-ctrl-btn" style={{
+                flex:1, padding:"10px 6px", background:"rgba(255,255,255,0.04)",
+                border:"1px solid rgba(255,255,255,0.1)", color:"#aaa",
+              }}>
+                <span style={{ fontSize:"1.3rem" }}>⤴</span>
+                <span style={{ fontSize:"0.65rem", fontWeight:700 }}>Tilt Fwd</span>
+                <span style={{ fontSize:"0.55rem", opacity:0.5 }}>W</span>
+              </button>
+              <button onClick={() => handleRotateItem(selectedItemId, "x", -1)} className="bb-ctrl-btn" style={{
+                flex:1, padding:"10px 6px", background:"rgba(255,255,255,0.04)",
+                border:"1px solid rgba(255,255,255,0.1)", color:"#aaa",
+              }}>
+                <span style={{ fontSize:"1.3rem" }}>⤵</span>
+                <span style={{ fontSize:"0.65rem", fontWeight:700 }}>Tilt Back</span>
+                <span style={{ fontSize:"0.55rem", opacity:0.5 }}>S</span>
+              </button>
+
+              <div style={{ width:1, background:"rgba(255,255,255,0.08)", margin:"4px 0" }} />
+
+              <button onClick={() => {
+                if (activeBox && (activeBox.instanceId === selectedItemId || activeBox._id === selectedItemId)) removeBox();
+                else removeItem(selectedItemId);
+              }} className="bb-ctrl-btn" style={{
+                padding:"10px 14px", background:"rgba(231,76,60,0.1)",
+                border:"1px solid rgba(231,76,60,0.25)", color:"#e74c3c",
+              }}>
+                <span style={{ fontSize:"1.3rem" }}>🗑</span>
+                <span style={{ fontSize:"0.65rem", fontWeight:700 }}>Delete</span>
+                <span style={{ fontSize:"0.55rem", opacity:0.5 }}>Del</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* ─── HELP BAR (always visible when no item selected) ─── */}
+        {!selectedItem && (activeBox || itemsInScene.length > 0) && (
+          <div style={{
+            position:"absolute", bottom:90, left:"50%", transform:"translateX(-50%)",
+            zIndex:8,
+            background:"rgba(10,10,18,0.85)", backdropFilter:"blur(12px)",
+            borderRadius:12, padding:"10px 20px",
+            border:"1px solid rgba(255,255,255,0.08)",
+            display:"flex", gap:20, alignItems:"center",
+            animation:"bb-fadeIn 0.3s both",
+          }}>
+            <span style={{ fontSize:"0.75rem", color:"rgba(255,255,255,0.5)", display:"flex", alignItems:"center", gap:6 }}>
+              <span style={{ fontSize:"1rem" }}>👆</span> Click item to select & rotate
+            </span>
+            <span style={{ fontSize:"0.75rem", color:"rgba(255,255,255,0.5)", display:"flex", alignItems:"center", gap:6 }}>
+              <span style={{ fontSize:"1rem" }}>✊</span> Drag item to move
+            </span>
+            <span style={{ fontSize:"0.75rem", color:"rgba(255,255,255,0.5)", display:"flex", alignItems:"center", gap:6 }}>
+              <span style={{ fontSize:"1rem" }}>🔍</span> Scroll to zoom
+            </span>
+          </div>
+        )}
+
+        {/* 3-D Scene */}
+        <div style={{ flex:1, cursor: draggedItem ? "grabbing" : "default" }}>
+          <BoxScene
+            activeBox={activeBox}
+            setActiveBox={setActiveBox}
+            items={itemsInScene}
+            setItemsInScene={setItemsInScene}
+            draggedItem={draggedItem}
+            setDraggedItem={setDraggedItem}
+            onGrab={grabExisting}
+            selectedItemId={selectedItemId}
+            onSelectItem={setSelectedItemId}
+            onRotateItem={handleRotateItem}
+          />
+        </div>
+
+        {/* ════════════ BOTTOM CART BAR ════════════ */}
+        <div style={{
+          background:"rgba(10,10,18,0.97)",
+          backdropFilter:"blur(24px)",
+          borderTop:`1px solid ${C.border}`,
+          padding:"12px 20px",
+          display:"flex", alignItems:"center", gap:"14px",
+          flexWrap:"wrap", minHeight:"68px",
+          flexShrink:0,
+          boxShadow:"0 -4px 32px rgba(0,0,0,0.5)",
+        }}>
+
+          {/* Box chip */}
+          <div style={{ display:"flex", flexDirection:"column", gap:"3px", minWidth:"110px" }}>
+            <span style={{ fontSize:"0.6rem", color:C.muted, fontWeight:700, textTransform:"uppercase", letterSpacing:"0.6px" }}>Box</span>
+            {activeBox ? (
+              <div style={{
+                display:"flex", alignItems:"center", gap:"6px",
+                background:"rgba(39,174,96,0.1)", border:"1px solid rgba(39,174,96,0.28)",
+                borderRadius:8, padding:"4px 8px", animation:"bb-fadeIn 0.2s both",
+              }}>
+                <span style={{ fontSize:"0.76rem", fontWeight:700, color:"#2ecc71" }}>📦 {activeBox.name}</span>
+                {activeBox.basePrice > 0 && <span style={{ color:C.gold, fontSize:"0.7rem", fontWeight:700 }}>${activeBox.basePrice.toFixed(2)}</span>}
+                <button className="bb-chip-del" onClick={removeBox} title="Remove box" style={{
+                  width:17, height:17, borderRadius:"50%",
+                  border:"none", background:"rgba(255,255,255,0.1)", color:"#999",
+                  cursor:"pointer", fontSize:"0.6rem", fontWeight:800,
+                  display:"flex", alignItems:"center", justifyContent:"center",
+                  transition:"all 0.15s", flexShrink:0,
+                }}>✕</button>
+              </div>
+            ) : (
+              <span style={{ fontSize:"0.76rem", color:"rgba(255,255,255,0.18)", fontStyle:"italic" }}>None</span>
             )}
           </div>
-        </div>
-      )}
 
-      {/* ── Step 3: Add Items ───────────────────── */}
-      {step === 3 && (
-        <div className="builder-section">
-          <div className="builder-layout">
-            <div className="builder-products">
-              <h3>Add Items to Your Box</h3>
-              <p className="items-counter">
-                {totalItems} / {maxItems} items added
-                <span className="items-bar">
-                  <span className="items-fill" style={{ width: `${(totalItems / maxItems) * 100}%` }} />
+          <div style={{ width:1, alignSelf:"stretch", background:C.border, flexShrink:0 }} />
+
+          {/* Items chips */}
+          <div style={{ flex:1, minWidth:"160px" }}>
+            <div style={{ fontSize:"0.6rem", color:C.muted, fontWeight:700, textTransform:"uppercase", letterSpacing:"0.6px", marginBottom:"4px" }}>
+              Items ({itemsInScene.length})
+            </div>
+            {itemsInScene.length === 0 ? (
+              <span style={{ fontSize:"0.76rem", color:"rgba(255,255,255,0.18)", fontStyle:"italic" }}>No items placed</span>
+            ) : (
+              <div style={{ display:"flex", flexWrap:"wrap", gap:"5px" }}>
+                {itemsInScene.map((it) => (
+                  <div key={it.instanceId} style={{
+                    display:"flex", alignItems:"center", gap:"5px",
+                    background:"rgba(231,76,60,0.1)", border:"1px solid rgba(231,76,60,0.22)",
+                    borderRadius:8, padding:"3px 7px", animation:"bb-fadeIn 0.2s both",
+                  }}>
+                    <span style={{ fontSize:"0.73rem", color:C.text, fontWeight:600 }}>{it.name}</span>
+                    <span style={{ color:C.gold, fontSize:"0.68rem", fontWeight:700 }}>${(it.price||0).toFixed(2)}</span>
+                    <button className="bb-chip-del" onClick={() => removeItem(it.instanceId)} title="Remove" style={{
+                      width:16, height:16, borderRadius:"50%",
+                      border:"none", background:"rgba(255,255,255,0.08)", color:"#888",
+                      cursor:"pointer", fontSize:"0.58rem", fontWeight:800,
+                      display:"flex", alignItems:"center", justifyContent:"center",
+                      transition:"all 0.15s", flexShrink:0,
+                    }}>✕</button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div style={{ width:1, alignSelf:"stretch", background:C.border, flexShrink:0 }} />
+
+          {/* Total + CTA */}
+          <div style={{ display:"flex", alignItems:"center", gap:"16px", flexShrink:0 }}>
+            <div>
+              <div style={{ fontSize:"0.6rem", color:C.muted, fontWeight:700, textTransform:"uppercase", letterSpacing:"0.6px" }}>Total</div>
+              <div style={{
+                fontSize:"1.35rem", fontWeight:900, letterSpacing:"-0.5px",
+                background:"linear-gradient(135deg,#f39c12,#e67e22)",
+                WebkitBackgroundClip:"text", WebkitTextFillColor:"transparent",
+              }}>
+                ${grandTotal.toFixed(2)}
+              </div>
+            </div>
+            <div style={{ display:"flex", flexDirection:"column", alignItems:"center", gap:"4px" }}>
+              <button
+                onClick={handleAddToCart}
+                disabled={adding || !canAdd}
+                style={{
+                  background: !canAdd ? "rgba(255,255,255,0.05)" : "linear-gradient(135deg,#e74c3c,#ff7043)",
+                  color: !canAdd ? "rgba(255,255,255,0.18)" : "#fff",
+                  border:"none", borderRadius:11,
+                  padding:"10px 22px",
+                  fontWeight:800, fontSize:"0.86rem",
+                  cursor: !canAdd ? "not-allowed" : "pointer",
+                  transition:"all 0.2s",
+                  boxShadow: canAdd ? "0 4px 18px rgba(231,76,60,0.35)" : "none",
+                  whiteSpace:"nowrap",
+                  animation: canAdd && !adding ? "bb-pulse 2.8s infinite" : "none",
+                }}
+              >
+                {adding ? "Adding…" : "🛒 Add to Cart"}
+              </button>
+              {addMsg && (
+                <span style={{
+                  fontSize:"0.7rem", fontWeight:700,
+                  color: addMsg.startsWith("✅") ? "#2ecc71" : C.red,
+                  animation:"bb-fadeIn 0.2s both",
+                }}>
+                  {addMsg}
                 </span>
-              </p>
-              <div className="builder-product-grid">
-                {products.map((p) => (
-                  <div key={p._id} className="builder-product-card">
-                    {p.image && <img src={p.image} alt={p.name} className="builder-product-img" />}
-                    <div className="builder-product-info">
-                      <h4>{p.name}</h4>
-                      <p className="builder-product-price">${p.price.toFixed(2)}</p>
-                    </div>
-                    <button
-                      className="btn btn-add-item"
-                      onClick={() => addItemToBox(p)}
-                      disabled={totalItems >= maxItems}
-                    >
-                      + Add
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            <div className="builder-sidebar">
-              <div className="builder-summary">
-                <h3>Your Box</h3>
-                <div className="summary-box-name">
-                  {selectedBox?.name}
-                  {selectedCover && <span className="summary-cover-tag">{selectedCover.emoji} {selectedCover.label}</span>}
-                </div>
-                {selectedItems.length === 0 ? (
-                  <p className="muted">No items added yet</p>
-                ) : (
-                  <div className="summary-items">
-                    {selectedItems.map((item) => (
-                      <div key={item.product._id} className="summary-item">
-                        <span className="summary-item-name">{item.product.name}</span>
-                        <div className="summary-item-controls">
-                          <button className="qty-btn" onClick={() => updateQty(item.product._id, -1)}>−</button>
-                          <span className="qty-num">{item.quantity}</span>
-                          <button className="qty-btn" onClick={() => updateQty(item.product._id, 1)} disabled={totalItems >= maxItems}>+</button>
-                          <button className="remove-btn" onClick={() => removeItem(item.product._id)}>✕</button>
-                        </div>
-                        <span className="summary-item-price">${(item.product.price * item.quantity).toFixed(2)}</span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-                <div className="price-breakdown">
-                  <div className="price-row"><span>Box ({selectedBox?.name})</span><span>${boxPrice.toFixed(2)}</span></div>
-                  <div className="price-row"><span>Items</span><span>${itemsPrice.toFixed(2)}</span></div>
-                  <div className="price-row total"><span>Total</span><span>${totalPrice.toFixed(2)}</span></div>
-                </div>
-                <div className="builder-nav-btns">
-                  <button className="btn btn-secondary" onClick={() => setStep(2)}>← Back</button>
-                  <button className="btn btn-primary" onClick={() => setStep(4)} disabled={selectedItems.length === 0}>Preview →</button>
-                </div>
-              </div>
+              )}
             </div>
           </div>
         </div>
-      )}
-
-      {/* ── Step 4: Preview ─────────────────────── */}
-      {step === 4 && (
-        <div className="builder-section">
-          <h3>Preview Your Gift Box</h3>
-          <div className="preview-layout">
-            <div className="preview-3d">
-              <BoxScene
-                items={selectedItems}
-                boxTheme={themeVisuals}
-                cover={selectedCover}
-              />
-            </div>
-            <div className="preview-details">
-              <div className="preview-box-info">
-                <h4>{selectedBox?.name}</h4>
-                <p>Theme: {selectedBox?.theme}</p>
-                {selectedCover && (
-                  <div className="preview-cover-badge" style={{ background: selectedCover.bg }}>
-                    <span>{selectedCover.emoji}</span>
-                    <span>{selectedCover.label}</span>
-                  </div>
-                )}
-              </div>
-              <div className="preview-items-list">
-                <h4>Items ({totalItems})</h4>
-                {selectedItems.map((item) => (
-                  <div key={item.product._id} className="preview-item">
-                    <span>{item.product.name} ×{item.quantity}</span>
-                    <span>${(item.product.price * item.quantity).toFixed(2)}</span>
-                  </div>
-                ))}
-              </div>
-              <div className="price-breakdown">
-                <div className="price-row"><span>Box</span><span>${boxPrice.toFixed(2)}</span></div>
-                <div className="price-row"><span>Items</span><span>${itemsPrice.toFixed(2)}</span></div>
-                <div className="price-row total"><span>Total</span><span>${totalPrice.toFixed(2)}</span></div>
-              </div>
-              <div className="builder-nav-btns">
-                <button className="btn btn-secondary" onClick={() => setStep(3)}>← Edit Items</button>
-                <button className="btn btn-primary btn-lg" onClick={saveToCart} disabled={saving}>
-                  {saving ? "Saving..." : "🛒 Add to Cart"}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      </div>
     </div>
   );
 }
